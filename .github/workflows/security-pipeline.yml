@@ -44,9 +44,19 @@ jobs:
 
       - name: Build Docker image
         run: docker build -t secureship-api:${{ github.sha }} .
-
+      - name: Install Trivy
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y wget
+          wget -qO- https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sudo sh -s -- -b /usr/local/bin
+          trivy --version
       - name: Trivy - container scan
-        uses: aquasecurity/trivy-action@v0.28.0
+        run: |
+          trivy image \
+          --ignore-unfixed \
+          --severity HIGH,CRITICAL \
+          --exit-code 1 \
+          secureship-api:${{ github.sha }}
         with:
           image-ref: secureship-api:${{ github.sha }}
           format: table
