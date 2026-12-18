@@ -14,4 +14,5 @@ COPY app.py .
 RUN useradd --create-home appuser
 USER appuser
 EXPOSE 5000
+ENV FLASK_HOST=0.0.0.0
 CMD ["python", "app.py"]
