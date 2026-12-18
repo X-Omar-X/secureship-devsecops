@@ -57,10 +57,4 @@ jobs:
           --severity HIGH,CRITICAL \
           --exit-code 1 \
           secureship-api:${{ github.sha }}
-        with:
-          image-ref: secureship-api:${{ github.sha }}
-          format: table
-          exit-code: "1"
-          ignore-unfixed: true
-          vuln-type: os,library
-          severity: HIGH,CRITICAL
+        
