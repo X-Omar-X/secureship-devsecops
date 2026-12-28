@@ -2,7 +2,9 @@ name: SecureShip DevSecOps Pipeline
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+      - scanner-v1
   pull_request:
     branches: [main]
 
