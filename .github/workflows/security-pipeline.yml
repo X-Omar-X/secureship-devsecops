@@ -10,52 +10,123 @@ permissions:
   contents: read
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12"]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_DB: ci
+          # Throwaway database that exists only for this job.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci" --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: pip install --require-hashes -r requirements-dev.txt
+      - name: Run tests (SQLite)
+        run: python -m pytest -q
+      - name: Run tests (PostgreSQL)
+        run: python -m pytest -q
+        env:
+          TEST_DATABASE_URL: postgresql://ci@localhost:5432/ci
+
+  dashboard:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dashboard
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - run: npm ci
+      - run: npm test -- --watch=false
+      - run: npm run build
+      - run: npm audit --audit-level=high
+
   security:
     runs-on: ubuntu-latest
-
+    permissions:
+      contents: read
+      pull-requests: read # gitleaks-action lists the commits of a pull request
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
       - name: Install dependencies and scanners
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install bandit pip-audit "pytest>=9.0.3"
-
-      - name: Run tests
-        run: |
-          python -m pytest -q
+        run: pip install --require-hashes -r requirements-dev.txt
 
       - name: Bandit - Python security scan
-        run: bandit -r app.py
+        run: bandit -r app.py scanner intelligence storage api
 
       - name: pip-audit - dependency vulnerabilities
         run: pip-audit
 
-      - name: Gitleaks - secret detection
-        uses: gitleaks/gitleaks-action@v2
+      - name: Gitleaks - secret detection (Git history)
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build Docker image
         run: docker build -t secureship-api:${{ github.sha }} .
+
+      - name: Build dashboard image
+        run: docker build -t secureship-dashboard:${{ github.sha }} dashboard
+
+      # Pinned by commit and version after the March 2026 Trivy compromise.
       - name: Install Trivy
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y wget
-          wget -qO- https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sudo sh -s -- -b /usr/local/bin
-          trivy --version
+        uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
+        with:
+          version: v0.77.0
+
       - name: Trivy - container scan
         run: |
-          trivy image \
-          --ignore-unfixed \
-          --severity HIGH,CRITICAL \
-          --exit-code 1 \
-          secureship-api:${{ github.sha }}
-        
+          for image in secureship-api secureship-dashboard; do
+            trivy image --ignore-unfixed --severity HIGH,CRITICAL --exit-code 1 "$image:${{ github.sha }}"
+          done
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: stable
+          cache: false
+
+      # Built from the tagged module; Go verifies it against its checksum database.
+      - name: Install Gitleaks CLI
+        run: |
+          go install github.com/zricethezav/gitleaks/v8@v8.30.1
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: SecureShip unified scan
+        run: |
+          python -m scanner.cli --target . --project SecureShip \
+            --fail-on high --output secureship-report.json
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: secureship-report
+          path: secureship-report.json
+          if-no-files-found: warn

@@ -1,5 +1,11 @@
 .venv
 __pycache__
+**/__pycache__
 .pytest_cache
 .git
 *.pyc
+.env
+dashboard
+tests
+*.db
+*report*.json

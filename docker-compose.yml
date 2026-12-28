@@ -1,0 +1,35 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: secureship
+      POSTGRES_DB: secureship
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U secureship"]
+      interval: 5s
+      retries: 10
+
+  api:
+    build: .
+    environment:
+      # Use a URL-safe password (hex), since it is part of this URL.
+      DATABASE_URL: postgresql://secureship:${POSTGRES_PASSWORD}@db:5432/secureship
+      SECURESHIP_API_TOKEN: ${SECURESHIP_API_TOKEN:?set SECURESHIP_API_TOKEN in .env}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:5000:5000"
+
+  dashboard:
+    build: ./dashboard
+    depends_on:
+      - api
+    ports:
+      - "127.0.0.1:8080:8080"
+
+volumes:
+  db-data:
